@@ -1,0 +1,442 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CheMix</title>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:ital,wght@0,400;0,700;1,400&family=Instrument+Serif:ital@0;1&display=swap" rel="stylesheet">
+<style>
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --ink:#1a1a18;--paper:#f4f1ea;--border:#c8c2b4;
+  --moss:#3d5c3a;--sage:#6b8f5e;
+  --water:#2e6e9e;--teal:#1d9e75;--amber:#b87a20;
+  --warn:#fff3cd;--warnborder:#e6c84a;
+}
+html,body{background:var(--paper);color:var(--ink);font-family:'Space Mono',monospace;overflow-x:hidden}
+.hdr{display:flex;align-items:center;justify-content:space-between;padding:16px 28px 12px;border-bottom:1.5px solid var(--border);background:var(--paper)}
+.hdr h1{font-family:'Instrument Serif',serif;font-size:1.9rem;font-weight:400;color:var(--moss);letter-spacing:-.02em}
+.hdr h1 em{font-style:italic;color:var(--sage)}
+.hdr-sub{font-size:10px;color:#888;letter-spacing:.12em;text-transform:uppercase;margin-top:2px}
+.canvas-wrap{padding:18px 20px 28px;max-width:980px;margin:0 auto}
+.warn{background:var(--warn);border:1px solid var(--warnborder);border-radius:8px;padding:9px 14px;font-size:11px;color:#6b4e0a;margin-bottom:12px;display:none}
+.warn.show{display:block}
+#diagram{width:100%;border-radius:12px;background:#fff;border:1px solid var(--border);display:block}
+.fo-wrap{width:100%;height:100%}
+.diag-input{
+  width:100%;height:100%;background:rgba(255,255,255,.94);
+  border:1.5px solid var(--border);border-radius:5px;
+  font-family:'Space Mono',monospace;font-size:12px;color:var(--ink);
+  text-align:center;padding:0 3px;outline:none;
+  transition:border-color .15s,box-shadow .15s;
+}
+.diag-input:focus{border-color:var(--moss);box-shadow:0 0 0 2px rgba(61,92,58,.12);background:#fff}
+.diag-select{
+  width:100%;height:100%;background:rgba(255,255,255,.94);
+  border:1.5px solid var(--border);border-radius:5px;
+  font-family:'Space Mono',monospace;font-size:10px;color:var(--ink);
+  cursor:pointer;outline:none;-webkit-appearance:none;padding:0 3px;text-align:center;
+}
+.diag-select:focus{border-color:var(--moss);box-shadow:0 0 0 2px rgba(61,92,58,.12)}
+.unit-toggle{display:flex;height:100%}
+.unit-toggle button{
+  flex:1;border:none;cursor:pointer;
+  font-family:'Space Mono',monospace;font-size:10px;
+  background:rgba(255,255,255,.85);color:#888;
+  border:1px solid var(--border);transition:background .15s,color .15s;
+}
+.unit-toggle button:first-child{border-radius:5px 0 0 5px;border-right:none}
+.unit-toggle button:last-child{border-radius:0 5px 5px 0}
+.unit-toggle button.on{background:var(--moss);color:#fff;border-color:var(--moss)}
+@keyframes flow{to{stroke-dashoffset:-28}}
+@keyframes drip{0%,62%{transform:translateY(0);opacity:1}60%{transform:translateY(16px);opacity:.6}61%{transform:translateY(0);opacity:0}}
+.flow-main{stroke-dasharray:9 6;animation:flow 1.4s linear infinite}
+.flow-inject{stroke-dasharray:5 5;animation:flow .9s linear infinite}
+.drip1{animation:drip 2s ease-in-out infinite}
+.drip2{animation:drip 2s ease-in-out infinite .67s}
+.drip3{animation:drip 2s ease-in-out infinite 1.34s}
+</style>
+</head>
+<body>
+<div class="hdr">
+  <div>
+    <h1>Chem<em>Mix</em></h1>
+    <div class="hdr-sub">UCD Advanced Irrigation Lab · live calculation</div>
+  </div>
+</div>
+<div class="canvas-wrap">
+  <div class="warn" id="warn"><span id="warn-text"></span></div>
+
+<!--
+  ═══════════════════════════════════════════════════════════
+  LAYOUT PLAN  viewBox="0 0 960 720"
+
+  ZONES (no element crosses a zone boundary):
+  ┌─────────────────────────────────────────────────────────┐
+  │ INPUT PANEL (left)    x=10..295   y=10..310             │
+  │ MIXING TANK           x=360..500  y=10..180             │
+  │ VERT PIPE             x=430       y=180..268            │
+  │ OUTPUT PANEL (right)  x=520..950  y=10..310             │
+  │ MAINLINE              y=288       x=10..950             │
+  │ DOSATRON              x=398..462  y=268..310            │
+  │ HEADER                x=610..710  y=268..310            │
+  │ PPM BADGE (supply)    x=10..220   y=320..360   ← BELOW mainline left│
+  │ FLOW BADGE            x=230..430  y=320..360   ← BELOW mainline mid │
+  │ INJ BADGE             x=398..530  y=320..360   ← BELOW dosatron     │
+  │ DRIP LATERALS         x=630,660,690 y=310..430          │
+  │ ROOT ZONE             x=606..714  y=440..480            │
+  │ SUMMARY STRIP         y=490..710                        │
+  └─────────────────────────────────────────────────────────┘
+
+  OUTPUT PANEL GRID (x=520..950, y=10..310):
+  Row 1  y=10..85:   [Product to add]  [Water to add]
+  Row 2  y=95..170:  [Tank total]      [Tank conc ppm]
+  Row 3  y=180..255: [Duration]        [Delivered ppm]
+  Each cell: width=200, height=70, gap=14
+  Left col x=520, Right col x=736
+  ═══════════════════════════════════════════════════════════
+-->
+
+<svg id="diagram" viewBox="0 0 960 480" xmlns="http://www.w3.org/2000/svg">
+<defs>
+  <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+    <path d="M2 1L8 5L2 9" fill="none" stroke="context-stroke" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+  </marker>
+  <clipPath id="tc"><rect x="360" y="12" width="140" height="168" rx="10"/></clipPath>
+  <linearGradient id="sg" x1="0" y1="0" x2="0" y2="1">
+    <stop offset="0%" stop-color="#1d9e75" stop-opacity=".55"/>
+    <stop offset="100%" stop-color="#1d9e75" stop-opacity=".18"/>
+  </linearGradient>
+</defs>
+
+<!-- ══════════════════════════════════════
+     MAINLINE  y=288, full width x=10..950
+══════════════════════════════════════ -->
+<line x1="10" y1="288" x2="398" y2="288" stroke="#2e6e9e" stroke-width="9" stroke-linecap="round"/>
+<line x1="10" y1="288" x2="398" y2="288" class="flow-main" stroke="#7ab8d9" stroke-width="3.5" stroke-linecap="round" fill="none"/>
+<line x1="462" y1="288" x2="610" y2="288" stroke="#2e6e9e" stroke-width="9" stroke-linecap="round"/>
+<line x1="462" y1="288" x2="610" y2="288" class="flow-main" stroke="#5dcaa5" stroke-width="3.5" stroke-linecap="round" fill="none"/>
+
+<!-- ══════════════════════════════════════
+     MIXING TANK  x=360..500, y=12..180
+══════════════════════════════════════ -->
+<rect x="360" y="12" width="140" height="168" rx="10" fill="#f5f5f0" stroke="#5f5e5a" stroke-width="1.5"/>
+<rect clip-path="url(#tc)" x="360" y="86" width="140" height="94" fill="url(#sg)"/>
+<line x1="362" y1="86" x2="498" y2="86" stroke="#1d9e75" stroke-width="1" stroke-dasharray="4 3"/>
+<rect x="397" y="1" width="66" height="14" rx="4" fill="#b4b2a9" stroke="#aaa" stroke-width="0.5"/>
+<ellipse cx="430" cy="5" rx="14" ry="5" fill="#d3d1c7" stroke="#aaa" stroke-width="0.5"/>
+<text font-family="Instrument Serif,serif" font-size="14" fill="#27500a" text-anchor="middle" x="430" y="46">Mixing Tank</text>
+<!-- tank size badge (inside, top area) -->
+<text id="b-tsize" font-family="Space Mono,monospace" font-size="11" font-weight="700" fill="#3d5c3a" text-anchor="middle" x="430" y="63">60 gal</text>
+<!-- mix breakdown (inside, solution zone) -->
+<text id="b-tmix1" font-family="Space Mono,monospace" font-size="9" fill="#085041" text-anchor="middle" x="430" y="108">— prod</text>
+<text id="b-tmix2" font-family="Space Mono,monospace" font-size="9" fill="#3b6d11" text-anchor="middle" x="430" y="122">+ — water</text>
+<!-- outlet stub -->
+<rect x="416" y="178" width="28" height="14" rx="3" fill="#b4b2a9" stroke="#aaa" stroke-width="0.5"/>
+
+<!-- ══════════════════════════════════════
+     VERTICAL PIPE tank→dosatron  x=430, y=192..268
+══════════════════════════════════════ -->
+<line x1="430" y1="192" x2="430" y2="268" stroke="#1d9e75" stroke-width="5" stroke-linecap="round"/>
+<line x1="430" y1="192" x2="430" y2="268" class="flow-inject" stroke="#5dcaa5" stroke-width="2" stroke-linecap="round" fill="none"/>
+
+<!-- ══════════════════════════════════════
+     DOSATRON  x=398..462, y=268..310
+══════════════════════════════════════ -->
+<rect x="398" y="268" width="64" height="42" rx="8" fill="#eaf3de" stroke="#3b6d11" stroke-width="1.5"/>
+<rect x="410" y="277" width="40" height="24" rx="4" fill="#c0dd97" stroke="#639922" stroke-width="0.5"/>
+<text font-family="Space Mono,monospace" font-size="9" font-weight="700" fill="#173404" text-anchor="middle" x="430" y="293">Dosatron</text>
+<rect x="416" y="256" width="28" height="14" rx="3" fill="#97c459" stroke="#3b6d11" stroke-width="0.5"/>
+
+<!-- ══════════════════════════════════════
+     DISTRIBUTION HEADER  x=610..710, y=268..310
+══════════════════════════════════════ -->
+<rect x="610" y="268" width="100" height="42" rx="7" fill="#dbeef8" stroke="#2e6e9e" stroke-width="1.5"/>
+<text font-family="Space Mono,monospace" font-size="9" font-weight="700" fill="#0c447c" text-anchor="middle" x="660" y="285">Distribution</text>
+<text font-family="Space Mono,monospace" font-size="9" fill="#185fa5" text-anchor="middle" x="660" y="298">Header</text>
+
+<!-- ══════════════════════════════════════
+     DRIP LATERALS  x=634,660,686, y=310..420
+══════════════════════════════════════ -->
+<line x1="634" y1="310" x2="634" y2="410" stroke="#2e6e9e" stroke-width="3" stroke-linecap="round"/>
+<line x1="660" y1="310" x2="660" y2="410" stroke="#2e6e9e" stroke-width="3" stroke-linecap="round"/>
+<line x1="686" y1="310" x2="686" y2="410" stroke="#2e6e9e" stroke-width="3" stroke-linecap="round"/>
+<circle cx="634" cy="410" r="5" fill="#185fa5" stroke="#0c447c" stroke-width="0.5"/>
+<circle cx="660" cy="410" r="5" fill="#185fa5" stroke="#0c447c" stroke-width="0.5"/>
+<circle cx="686" cy="410" r="5" fill="#185fa5" stroke="#0c447c" stroke-width="0.5"/>
+<g class="drip1"><ellipse cx="634" cy="424" rx="3" ry="4" fill="#5dcaa5" opacity=".9"/></g>
+<g class="drip2"><ellipse cx="660" cy="424" rx="3" ry="4" fill="#5dcaa5" opacity=".9"/></g>
+<g class="drip3"><ellipse cx="686" cy="424" rx="3" ry="4" fill="#5dcaa5" opacity=".9"/></g>
+<!-- root zone -->
+<rect x="608" y="438" width="104" height="36" rx="6" fill="#d3d1c7" stroke="#888" stroke-width="0.5"/>
+<line x1="634" y1="438" x2="626" y2="466" stroke="#888" stroke-width="1" stroke-linecap="round"/>
+<line x1="634" y1="438" x2="642" y2="468" stroke="#888" stroke-width="1" stroke-linecap="round"/>
+<line x1="660" y1="438" x2="652" y2="468" stroke="#888" stroke-width="1" stroke-linecap="round"/>
+<line x1="660" y1="438" x2="668" y2="466" stroke="#888" stroke-width="1" stroke-linecap="round"/>
+<line x1="686" y1="438" x2="679" y2="467" stroke="#888" stroke-width="1" stroke-linecap="round"/>
+<line x1="686" y1="438" x2="693" y2="466" stroke="#888" stroke-width="1" stroke-linecap="round"/>
+<text font-family="Space Mono,monospace" font-size="10" fill="#444" text-anchor="middle" x="660" y="461">Root zone</text>
+
+<!-- ══════════════════════════════════════
+     INPUT PANEL  x=10..295, y=10..310
+     Background panel
+══════════════════════════════════════ -->
+<rect x="10" y="10" width="285" height="300" rx="10" fill="rgba(244,241,234,.75)" stroke="#c8c2b4" stroke-width="1"/>
+<text font-family="Space Mono,monospace" font-size="8" font-weight="700" letter-spacing="2.5" fill="#999" text-anchor="middle" x="152" y="27">INPUTS</text>
+
+<!-- 1. Target concentration  y=32..98 -->
+<text font-family="Space Mono,monospace" font-size="10" fill="#3d5c3a" x="22" y="46">Target concentration</text>
+<foreignObject x="22" y="50" width="150" height="30">
+  <div class="fo-wrap" xmlns="http://www.w3.org/1999/xhtml">
+    <input class="diag-input" id="i-target" type="number" value="100" min="0" step="0.01" oninput="recalc()"/>
+  </div>
+</foreignObject>
+<foreignObject x="178" y="50" width="104" height="30">
+  <div class="fo-wrap" xmlns="http://www.w3.org/1999/xhtml">
+    <div class="unit-toggle">
+      <button id="btn-ppm" class="on" onclick="setUnit('ppm')">ppm</button>
+      <button id="btn-pct" onclick="setUnit('pct')">%</button>
+    </div>
+  </div>
+</foreignObject>
+<text id="t-hint" font-family="Space Mono,monospace" font-size="8" fill="#999" x="22" y="94">100 ppm = 0.01%</text>
+
+<!-- 2. Product a.i.  y=102..158 -->
+<text font-family="Space Mono,monospace" font-size="10" fill="#3d5c3a" x="22" y="110">Product a.i. (%)</text>
+<foreignObject x="22" y="114" width="260" height="30">
+  <div class="fo-wrap" xmlns="http://www.w3.org/1999/xhtml">
+    <input class="diag-input" id="i-ai" type="number" value="100" min="0.001" max="100" step="0.01" oninput="recalc()"/>
+  </div>
+</foreignObject>
+
+<!-- 3. Injection rate  y=158..220 -->
+<text font-family="Space Mono,monospace" font-size="10" fill="#3d5c3a" x="22" y="158">Injection rate</text>
+<foreignObject x="22" y="162" width="100" height="30">
+  <div class="fo-wrap" xmlns="http://www.w3.org/1999/xhtml">
+    <input class="diag-input" id="i-injn" type="number" value="0.1" min="0.001" step="0.001" oninput="recalc()"/>
+  </div>
+</foreignObject>
+<text font-family="Space Mono,monospace" font-size="10" fill="#666" x="128" y="181">per</text>
+<foreignObject x="148" y="162" width="134" height="30">
+  <div class="fo-wrap" xmlns="http://www.w3.org/1999/xhtml">
+    <input class="diag-input" id="i-injd" type="number" value="100" min="1" step="1" oninput="recalc()"/>
+  </div>
+</foreignObject>
+<text id="t-inj" font-family="Space Mono,monospace" font-size="9" fill="#b87a20" x="22" y="208">= 0.1%</text>
+
+<!-- 4. Tank size  y=216..268 -->
+<text font-family="Space Mono,monospace" font-size="10" fill="#3d5c3a" x="22" y="224">Tank size</text>
+<foreignObject x="22" y="228" width="150" height="30">
+  <div class="fo-wrap" xmlns="http://www.w3.org/1999/xhtml">
+    <input class="diag-input" id="i-tank" type="number" value="60" min="0.01" step="0.01" oninput="recalc()"/>
+  </div>
+</foreignObject>
+<foreignObject x="178" y="228" width="104" height="30">
+  <div class="fo-wrap" xmlns="http://www.w3.org/1999/xhtml">
+    <select class="diag-select" id="i-tunit" onchange="recalc()">
+      <option value="gal">gal (US)</option>
+      <option value="L">L</option>
+      <option value="m3">m³</option>
+    </select>
+  </div>
+</foreignObject>
+
+<!-- 5. Flow rate  y=270..308 -->
+<text font-family="Space Mono,monospace" font-size="10" fill="#2e6e9e" x="22" y="278">System flow rate</text>
+<foreignObject x="22" y="282" width="150" height="26">
+  <div class="fo-wrap" xmlns="http://www.w3.org/1999/xhtml">
+    <input class="diag-input" id="i-flow" type="number" value="10" min="0.001" step="0.01" oninput="recalc()"/>
+  </div>
+</foreignObject>
+<foreignObject x="178" y="282" width="104" height="26">
+  <div class="fo-wrap" xmlns="http://www.w3.org/1999/xhtml">
+    <select class="diag-select" id="i-funit" onchange="recalc()">
+      <option value="galmin">gal/min</option>
+      <option value="galhr">gal/hr</option>
+      <option value="Lmin">L/min</option>
+      <option value="Lhr">L/hr</option>
+      <option value="m3hr">m³/hr</option>
+    </select>
+  </div>
+</foreignObject>
+
+<!-- dashed connector: input panel → mixing tank -->
+<line x1="295" y1="100" x2="360" y2="80" stroke="#c8c2b4" stroke-width="0.8" stroke-dasharray="3 2"/>
+
+<!-- ══════════════════════════════════════
+     OUTPUT PANEL  x=520..950, y=10..290
+     6 cells in 2-col × 3-row grid
+     Col L: x=522, w=194   Col R: x=730, w=194
+     Row 1: y=10, h=68   Row 2: y=88, h=68   Row 3: y=166, h=68
+     Gap between rows: 10   Gap between cols: 14
+══════════════════════════════════════ -->
+<rect x="516" y="8" width="432" height="278" rx="10" fill="rgba(244,241,234,.55)" stroke="#c8c2b4" stroke-width="1"/>
+<text font-family="Space Mono,monospace" font-size="8" font-weight="700" letter-spacing="2.5" fill="#999" text-anchor="middle" x="732" y="24">OUTPUTS</text>
+
+<!-- ROW 1 ── Product to add (left) -->
+<rect x="526" y="28" width="194" height="64" rx="6" fill="rgba(61,92,58,.07)" stroke="rgba(61,92,58,.28)" stroke-width="1"/>
+<text font-family="Space Mono,monospace" font-size="9" fill="#3d5c3a" x="536" y="43">Product to add</text>
+<text id="o-prod" font-family="Instrument Serif,serif" font-size="28" font-style="italic" fill="#27500a" text-anchor="end" x="694" y="78">—</text>
+<text id="o-prod-u" font-family="Space Mono,monospace" font-size="10" fill="#6b8f5e" x="698" y="78">gal</text>
+
+<!-- ROW 1 ── Water to add (right) -->
+<rect x="734" y="28" width="194" height="64" rx="6" fill="rgba(46,110,158,.07)" stroke="rgba(46,110,158,.28)" stroke-width="1"/>
+<text font-family="Space Mono,monospace" font-size="9" fill="#2e6e9e" x="744" y="43">Water to add</text>
+<text id="o-water" font-family="Instrument Serif,serif" font-size="28" font-style="italic" fill="#2e6e9e" text-anchor="end" x="902" y="78">—</text>
+<text id="o-water-u" font-family="Space Mono,monospace" font-size="10" fill="#5a9fc0" x="906" y="78">gal</text>
+
+<!-- ROW 2 ── Tank total (left) -->
+<rect x="526" y="102" width="194" height="64" rx="6" fill="rgba(0,0,0,.04)" stroke="#c8c2b4" stroke-width="1"/>
+<text font-family="Space Mono,monospace" font-size="9" fill="#555" x="536" y="117">Tank total</text>
+<text id="o-total" font-family="Instrument Serif,serif" font-size="28" font-style="italic" fill="#333" text-anchor="end" x="694" y="152">—</text>
+<text id="o-total-u" font-family="Space Mono,monospace" font-size="10" fill="#888" x="698" y="152">gal</text>
+
+<!-- ROW 2 ── Tank concentration (right) -->
+<rect x="734" y="102" width="194" height="64" rx="6" fill="rgba(184,122,32,.06)" stroke="rgba(184,122,32,.28)" stroke-width="1"/>
+<text font-family="Space Mono,monospace" font-size="9" fill="#b87a20" x="744" y="117">Tank concentration</text>
+<text id="o-tconc" font-family="Instrument Serif,serif" font-size="28" font-style="italic" fill="#b87a20" text-anchor="end" x="902" y="152">—</text>
+<text font-family="Space Mono,monospace" font-size="9" fill="#b87a20" x="906" y="152">ppm</text>
+
+<!-- ROW 3 ── Duration (left) -->
+<rect x="526" y="176" width="194" height="64" rx="6" fill="rgba(46,110,158,.06)" stroke="rgba(46,110,158,.25)" stroke-width="1"/>
+<text font-family="Space Mono,monospace" font-size="9" fill="#2e6e9e" x="536" y="191">Tank duration</text>
+<text id="o-dur" font-family="Instrument Serif,serif" font-size="28" font-style="italic" fill="#2e6e9e" text-anchor="end" x="694" y="226">—</text>
+<text id="o-dur-u" font-family="Space Mono,monospace" font-size="10" fill="#5a9fc0" x="698" y="226"></text>
+
+<!-- ROW 3 ── Delivered ppm (right) -->
+<rect x="734" y="176" width="194" height="64" rx="6" fill="rgba(29,158,117,.06)" stroke="rgba(29,158,117,.28)" stroke-width="1"/>
+<text font-family="Space Mono,monospace" font-size="9" fill="#1d9e75" x="744" y="191">Delivered at emitter</text>
+<text id="o-deliv" font-family="Instrument Serif,serif" font-size="28" font-style="italic" fill="#1d9e75" text-anchor="end" x="902" y="226">—</text>
+<text font-family="Space Mono,monospace" font-size="9" fill="#1d9e75" x="906" y="226">ppm</text>
+
+<!-- connector: output panel → diluted pipe -->
+<line x1="516" y1="200" x2="462" y2="288" stroke="#c8c2b4" stroke-width="0.8" stroke-dasharray="3 2"/>
+
+<!-- ══════════════════════════════════════
+     BADGES BELOW MAINLINE  y=320..370
+     All in a clear horizontal strip, no overlap with pipes or diagram
+     Three badges, evenly spread:
+       PPM at crop badge:  x=10..220,  y=320..358   (under supply pipe)
+       Flow rate badge:    x=228..438, y=320..358   (under mid mainline)
+       Injection rate:     x=370..570, y=320..358   (under dosatron)
+══════════════════════════════════════ -->
+
+<!-- PPM at crop — under supply/left mainline -->
+<line x1="100" y1="297" x2="100" y2="318" stroke="#1d9e75" stroke-width="0.7" stroke-dasharray="3 2"/>
+<rect x="10" y="320" width="210" height="40" rx="6" fill="rgba(29,158,117,.08)" stroke="#1d9e75" stroke-width="1"/>
+<text font-family="Space Mono,monospace" font-size="8" fill="#085041" text-anchor="middle" x="115" y="334">ppm at crop</text>
+<text id="b-tgt" font-family="Space Mono,monospace" font-size="12" font-weight="700" fill="#1d9e75" text-anchor="middle" x="115" y="352">— ppm</text>
+
+<!-- Flow rate — under mid mainline -->
+<line x1="300" y1="297" x2="300" y2="318" stroke="#2e6e9e" stroke-width="0.7" stroke-dasharray="3 2"/>
+<rect x="228" y="320" width="210" height="40" rx="6" fill="rgba(46,110,158,.08)" stroke="#2e6e9e" stroke-width="1"/>
+<text font-family="Space Mono,monospace" font-size="8" fill="#185fa5" text-anchor="middle" x="333" y="334">flow rate</text>
+<text id="b-flow" font-family="Space Mono,monospace" font-size="12" font-weight="700" fill="#2e6e9e" text-anchor="middle" x="333" y="352">10 gal/min</text>
+
+<!-- Injection rate — under dosatron -->
+<line x1="430" y1="310" x2="430" y2="318" stroke="#3b6d11" stroke-width="0.7" stroke-dasharray="3 2"/>
+<rect x="446" y="320" width="210" height="40" rx="6" fill="rgba(61,92,58,.08)" stroke="#3b6d11" stroke-width="1"/>
+<text font-family="Space Mono,monospace" font-size="8" fill="#27500a" text-anchor="middle" x="551" y="334">injection rate</text>
+<text id="b-inj" font-family="Space Mono,monospace" font-size="12" font-weight="700" fill="#3d5c3a" text-anchor="middle" x="551" y="352">0.1%</text>
+
+
+
+</svg>
+</div>
+
+<script>
+let activeUnit='ppm';
+
+function setUnit(u){
+  const tv=parseFloat(document.getElementById('i-target').value)||0;
+  activeUnit=u;
+  document.getElementById('btn-ppm').classList.toggle('on',u==='ppm');
+  document.getElementById('btn-pct').classList.toggle('on',u==='pct');
+  if(u==='ppm'&&tv>0) document.getElementById('i-target').value=(tv*10000).toFixed(4).replace(/\.?0+$/,'');
+  else if(u==='pct'&&tv>0) document.getElementById('i-target').value=(tv/10000).toFixed(6).replace(/\.?0+$/,'');
+  recalc();
+}
+
+function fmt(v,d){
+  if(d===undefined)d=v<1?4:v<10?3:v<100?2:1;
+  return parseFloat(v.toFixed(d)).toString();
+}
+function set(id,val){const el=document.getElementById(id);if(el)el.textContent=val;}
+
+function recalc(){
+  const tv=parseFloat(document.getElementById('i-target').value)||0;
+  const aiPctRaw=parseFloat(document.getElementById('i-ai').value)||100;
+  const injN=parseFloat(document.getElementById('i-injn').value)||0.1;
+  const injD=parseFloat(document.getElementById('i-injd').value)||100;
+  const tankRaw=parseFloat(document.getElementById('i-tank').value)||60;
+  const tunit=document.getElementById('i-tunit').value;
+  const flowRaw=parseFloat(document.getElementById('i-flow').value)||0;
+  const funit=document.getElementById('i-funit').value;
+
+  // live hint and inj display
+  const ppm=activeUnit==='ppm'?tv:tv*10000;
+  set('t-hint', ppm.toFixed(ppm<10?4:2).replace(/\.?0+$/,'')+'ppm = '+(ppm/10000).toFixed(5).replace(/\.?0+$/,'')+'%');
+  const injRate=injN/injD;
+  set('t-inj','= '+(injRate*100).toFixed(4).replace(/\.?0+$/,'')+'%');
+
+  const targetPPM=ppm;
+  const aiPct=aiPctRaw/100;
+  const tankL=tunit==='gal'?tankRaw*3.78541:tunit==='m3'?tankRaw*1000:tankRaw;
+
+  const tankConcPPM=targetPPM/injRate;
+  const prodVolL=tankL*(tankConcPPM/1e6)/aiPct;
+  const waterVolL=tankL-prodVolL;
+
+  function toDisp(l){return tunit==='gal'?l/3.78541:tunit==='m3'?l/1000:l;}
+  const prodDisp=toDisp(prodVolL);
+  const waterDisp=toDisp(waterVolL);
+  const tankDisp=toDisp(tankL);
+  const deliveredPPM=(prodVolL/tankL)*aiPct*1e6*injRate;
+
+  let flowLmin=flowRaw;
+  if(funit==='galmin')flowLmin=flowRaw*3.78541;
+  else if(funit==='galhr')flowLmin=flowRaw*3.78541/60;
+  else if(funit==='Lhr')flowLmin=flowRaw/60;
+  else if(funit==='m3hr')flowLmin=flowRaw*1000/60;
+  const durMin=flowLmin>0?tankL/(flowLmin*injRate):0;
+  const durHr=durMin/60;
+  let durDisp,durU;
+  if(!flowLmin||durMin===0){durDisp='—';durU='';}
+  else if(durMin<1){durDisp=fmt(durMin*60,1);durU='sec';}
+  else if(durMin<90){durDisp=fmt(durMin,1);durU='min';}
+  else{durDisp=fmt(durHr,2);durU='hr';}
+
+  // warnings
+  const warns=[];
+  if(prodVolL<=0)warns.push('Product volume ≤0 — check inputs.');
+  if(prodVolL>tankL)warns.push('Product needed exceeds tank size.');
+  if(prodDisp>0&&prodDisp<0.01)warns.push('Product volume very small — accuracy risk.');
+  const wb=document.getElementById('warn');
+  warns.length?(wb.classList.add('show'),set('warn-text',warns.join(' '))):wb.classList.remove('show');
+
+  const flLabels={galmin:'gal/min',galhr:'gal/hr',Lmin:'L/min',Lhr:'L/hr',m3hr:'m³/hr'};
+  const injPct=(injRate*100).toFixed(4).replace(/\.?0+$/,'');
+
+  // OUTPUT PANEL
+  set('o-prod', prodDisp>0?fmt(prodDisp):'—');    set('o-prod-u', tunit);
+  set('o-water', waterDisp>0?fmt(waterDisp):'—'); set('o-water-u', tunit);
+  set('o-total', fmt(tankDisp));                   set('o-total-u', tunit);
+  set('o-tconc', tankConcPPM>0?fmt(tankConcPPM):'—');
+  set('o-dur', durDisp);                           set('o-dur-u', durU);
+  set('o-deliv', deliveredPPM>0?fmt(deliveredPPM,2):'—');
+
+  // BADGES ON DIAGRAM
+  set('b-tgt', targetPPM>0?fmt(targetPPM,2)+' ppm':'— ppm');
+  set('b-flow', fmt(flowRaw)+' '+flLabels[funit]);
+  set('b-inj', injPct+'%');
+  set('b-tsize', fmt(tankRaw)+' '+tunit);
+  set('b-tmix1', prodDisp>0?fmt(prodDisp)+' '+tunit+' prod':'—');
+  set('b-tmix2', waterDisp>0?'+ '+fmt(waterDisp)+' '+tunit+' H₂O':'—');
+
+
+}
+
+recalc();
+</script>
+</body>
+</html>
